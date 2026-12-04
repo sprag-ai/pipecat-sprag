@@ -7,7 +7,7 @@ import base64
 import json
 import uuid
 from collections import Counter
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -22,9 +22,17 @@ from pipecat.frames.frames import (
 from pipecat.services.settings import TTSSettings
 from pipecat.services.tts_service import InterruptibleTTSService
 from websockets.asyncio.client import ClientConnection
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.protocol import State
 
 from pipecat_sprag.common import ATTRIBUTION_HEADERS, SPRAG_SPEECH_URL, resolve_api_key
+
+CONNECT_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
+"""Seconds to wait before each new attempt at a session that failed to open.
+
+A gateway that is shutting down accepts and then closes new sessions with 1013 until the
+load balancer stops routing to it, which takes seconds.
+"""
 
 
 @dataclass
@@ -40,7 +48,9 @@ class SpragTTSService(InterruptibleTTSService):
     turn's context id as metadata, which routes its audio back to that turn. Sprag
     cannot stop a response once it has started, so an interruption replaces the
     connection rather than cancelling. Sentences sent on a connection that drops are
-    lost; sentences that arrive while it reconnects are spoken on the new one.
+    lost; sentences that arrive while it reconnects are spoken on the new one. A session
+    that fails to open, such as one a restarting gateway refuses with 1013, is tried
+    again after each of ``connect_retry_delays`` before its sentence fails.
     """
 
     Settings = SpragTTSSettings
@@ -52,6 +62,7 @@ class SpragTTSService(InterruptibleTTSService):
         api_key: str | None = None,
         url: str = SPRAG_SPEECH_URL,
         connect_timeout: float = 10.0,
+        connect_retry_delays: Sequence[float] = CONNECT_RETRY_DELAYS,
         sample_rate: int | None = None,
         settings: SpragTTSSettings | None = None,
         **kwargs: Any,
@@ -63,6 +74,10 @@ class SpragTTSService(InterruptibleTTSService):
                 variable.
             url: The Sprag streaming speech WebSocket URL.
             connect_timeout: Seconds the session may take to be configured.
+            connect_retry_delays: Seconds to wait before each new attempt at a session
+                that failed to open, such as one refused with 1013 by a gateway that is
+                shutting down. A session that is refused for its key or times out is not
+                retried.
             sample_rate: The output sample rate in Hz: 8000, 16000, 22050, 24000, 44100 or
                 48000. Defaults to the pipeline's output sample rate.
             settings: Runtime-updatable settings. Defaults to the ``chorus`` model
@@ -83,6 +98,7 @@ class SpragTTSService(InterruptibleTTSService):
         self._api_key = resolve_api_key(api_key)
         self._url = url
         self._connect_timeout = connect_timeout
+        self._connect_retry_delays = tuple(connect_retry_delays)
         self._receive_task: asyncio.Task[None] | None = None
         self._unfinished: Counter[str] = Counter()
         self._flushed: set[str] = set()
@@ -151,18 +167,25 @@ class SpragTTSService(InterruptibleTTSService):
                 unsent.append((context_id, text))
             else:
                 await self._finish_response(context_id)
+        url = urlunsplit(parts._replace(query=query))
+        headers = {"Authorization": f"Bearer {self._api_key}", **ATTRIBUTION_HEADERS}
         websocket: ClientConnection | None = None
         try:
-            websocket = await self._websocket_connect(
-                urlunsplit(parts._replace(query=query)),
-                additional_headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    **ATTRIBUTION_HEADERS,
-                },
-            )
-            await asyncio.wait_for(
-                self._configure_session(websocket), timeout=self._connect_timeout
-            )
+            for delay in (*self._connect_retry_delays, None):
+                try:
+                    websocket = await self._websocket_connect(url, additional_headers=headers)
+                    await asyncio.wait_for(
+                        self._configure_session(websocket), timeout=self._connect_timeout
+                    )
+                    break
+                except Exception as e:
+                    if websocket:
+                        await websocket.close()
+                        websocket = None
+                    if delay is None or not retryable(e):
+                        raise
+                    await asyncio.sleep(delay)
+            assert websocket is not None
             # sent before the socket is visible, so they keep their place ahead of new sentences
             while unsent:
                 context_id, text = unsent.pop(0)
@@ -358,6 +381,15 @@ class SpragTTSService(InterruptibleTTSService):
 
 
 _CONTEXT_KEY = "context_id"
+
+
+def retryable(error: Exception) -> bool:
+    """Return whether a session that failed to open with ``error`` may open on another try."""
+    if isinstance(error, InvalidStatus):
+        return error.response.status_code >= 500
+    if isinstance(error, TimeoutError):
+        return False
+    return isinstance(error, (ConnectionClosed, ConnectionError, OSError))
 
 
 def _context_of(event: dict[str, Any]) -> str | None:
