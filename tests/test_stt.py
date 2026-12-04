@@ -159,11 +159,12 @@ async def test_transcribes_a_turn_ended_by_local_vad(
     assert server.events("input_audio_buffer.commit")
 
 
+@pytest.mark.parametrize("turn_detection", [{"type": "server_vad"}, None])
 async def test_server_vad_is_requested_when_enabled(
-    transcription: tuple[_TranscriptionServer, str],
+    transcription: tuple[_TranscriptionServer, str], turn_detection: dict[str, str] | None
 ) -> None:
     server, url = transcription
-    stt = SpragSTTService(api_key="test-key", base_url=url, turn_detection={"type": "server_vad"})
+    stt = SpragSTTService(api_key="test-key", base_url=url, turn_detection=turn_detection)
     await run_until(
         stt,
         [],

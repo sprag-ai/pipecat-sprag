@@ -47,7 +47,8 @@ class _SpeechServer:
     request, its text left buffered), ``place:<code>`` (the session's placement is refused:
     an error naming the request, then a 1013 close), or ``failed:<code>``. ``configure`` maps a
     connection's index to how it answers ``session.update``: ``ok`` (the default),
-    ``late`` (after 0.3 s), ``close``, or ``ignore``. With ``refuse_reconnects``, every
+    ``late`` (after 0.3 s), ``close``, ``drain`` (a 1013 close, as a gateway that is shutting
+    down refuses), or ``ignore``. With ``refuse_reconnects``, every
     handshake after the first is answered with a 503.
     """
 
@@ -91,6 +92,9 @@ class _SpeechServer:
             how = self.configure.get(connection, "ok")
             if how == "close":
                 await ws.close()
+                return
+            if how == "drain":
+                await ws.close(code=1013)
                 return
             if how == "ignore":
                 return
@@ -444,9 +448,8 @@ async def test_a_reconnect_waits_for_the_session_to_be_configured(speech: Any) -
     assert server.texts == ["The server drops this.", "This one waits for the new session."]
 
 
-@pytest.mark.parametrize("how", ["close", "ignore"])
-async def test_a_session_that_is_never_configured_is_reported(speech: Any, how: str) -> None:
-    server, url = await speech(configure={0: how})
+async def test_a_session_that_is_never_configured_is_reported(speech: Any) -> None:
+    server, url = await speech(configure={0: "ignore"})
     tts = SpragTTSService(api_key="test-key", url=url, connect_timeout=0.3)
     down, up = await run_until_playing(
         tts,
@@ -455,6 +458,43 @@ async def test_a_session_that_is_never_configured_is_reported(speech: Any, how: 
     )
     assert any("Error connecting to Sprag TTS" in e for e in _errors(up))
     assert server.spoken == [(1, "Spoken on the next session.")]
+
+
+@pytest.mark.parametrize("how", ["close", "drain"])
+async def test_a_session_closed_before_it_is_configured_is_retried(speech: Any, how: str) -> None:
+    server, url = await speech(configure={0: how, 1: how})
+    tts = SpragTTSService(api_key="test-key", url=url, connect_retry_delays=(0.01, 0.01, 0.01))
+    down, up = await run_until_playing(tts, [TTSSpeakFrame("Spoken on the third try.")], _stopped)
+    assert _errors(up) == []
+    assert server.spoken == [(2, "Spoken on the third try.")]
+
+
+async def test_a_session_refused_on_every_try_is_reported(speech: Any) -> None:
+    server, url = await speech(configure={0: "drain", 1: "drain"})
+    tts = SpragTTSService(api_key="test-key", url=url, connect_retry_delays=(0.01,))
+    down, up = await run_until_playing(
+        tts,
+        [lambda down, up: bool(_errors(up)), TTSSpeakFrame("Spoken on the next session.")],
+        _stopped,
+    )
+    assert any("Error connecting to Sprag TTS" in e for e in _errors(up))
+    assert server.spoken == [(2, "Spoken on the next session.")]
+
+
+async def test_a_sentence_waits_for_a_session_that_opens_on_a_retry(speech: Any) -> None:
+    server, url = await speech(script={0: "drop:1011"}, configure={1: "drain"})
+    tts = SpragTTSService(api_key="test-key", url=url, connect_retry_delays=(0.2,))
+    down, up = await run_until_playing(
+        tts,
+        [
+            TTSSpeakFrame("The server drops this."),
+            _stopped_times(1),
+            TTSSpeakFrame("Spoken once the retry opens."),
+        ],
+        _stopped_times(2),
+    )
+    assert _errors(up) == []
+    assert server.spoken == [(0, "The server drops this."), (2, "Spoken once the retry opens.")]
 
 
 async def test_a_failed_send_does_not_block_the_next_sentence(speech: Any) -> None:
@@ -568,21 +608,16 @@ async def _serve_rejecting_first(status: int, server: _SpeechServer) -> tuple[Te
     return test_server, str(test_server.make_url("/v1/audio/speech")).replace("http://", "ws://")
 
 
-async def test_an_unavailable_server_is_retried_on_the_next_sentence() -> None:
+async def test_an_unavailable_server_is_retried() -> None:
     server = _SpeechServer()
     test_server, url = await _serve_rejecting_first(503, server)
-    tts = SpragTTSService(api_key="secret-test-key", url=url)
+    tts = SpragTTSService(api_key="secret-test-key", url=url, connect_retry_delays=(0.01,))
     try:
-        down, up = await run_until_playing(
-            tts,
-            [lambda down, up: bool(_errors(up)), TTSSpeakFrame("Hello after the retry.")],
-            _stopped,
-        )
+        down, up = await run_until_playing(tts, [TTSSpeakFrame("Hello after the retry.")], _stopped)
     finally:
         await test_server.close()
 
-    assert any("503" in e for e in _errors(up))
-    assert not any("secret-test-key" in e for e in _errors(up))
+    assert _errors(up) == []
     assert server.texts == ["Hello after the retry."]
     assert _audio(down) == pytest.approx(0.1, abs=0.01)
 
@@ -675,7 +710,7 @@ async def test_an_idle_connection_closed_by_the_server_is_replaced(speech: Any) 
 
 async def test_refused_reconnects_do_not_hang_the_pipeline(speech: Any) -> None:
     server, url = await speech(script={0: "drop:1011"}, refuse_reconnects=True)
-    tts = SpragTTSService(api_key="test-key", url=url)
+    tts = SpragTTSService(api_key="test-key", url=url, connect_retry_delays=(0.01,))
     down, up = await run_until_playing(
         tts,
         [TTSSpeakFrame("The server drops this."), _stopped_times(1), TTSSpeakFrame("Unspoken.")],
