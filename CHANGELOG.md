@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `SpragTurnParams.eot_threshold` defaults to `None`, which leaves the threshold to the server's default, instead of `0.6`. To keep the earlier behavior, pass `eot_threshold=0.6`. With `eot_threshold` unset, an `eager_eot_threshold` above the server's default is refused by the server with a `SessionConfigRefusedError`, not by `SpragTurnParams`.
+
 ### Fixed
 
 - `SpragSTTService` marks a transcript as finalized when it covers everything the caller has said, so a turn analyzer such as `SpragTurnAnalyzer` or Smart Turn ends the turn when that transcript arrives instead of waiting for the STT timeout. Transcripts are not finalized with `turn_detection={"type": "server_vad"}`.

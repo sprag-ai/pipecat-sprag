@@ -43,8 +43,11 @@ ErrorHandler = Callable[[Exception], Awaitable[None]]
 class SpragTurnParams(BaseTurnParams):
     """Thresholds the Sprag turn model applies to its readings."""
 
-    eot_threshold: float = Field(
-        default=0.6, ge=0.0, le=1.0, description="end-of-turn probability that ends the turn"
+    eot_threshold: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="end-of-turn probability that ends the turn; None uses the server's default",
     )
     eager_eot_threshold: float | None = Field(
         default=None,
@@ -72,11 +75,15 @@ class SpragTurnParams(BaseTurnParams):
 
         Raises:
             ValueError: ``min_silence_ms`` is not below ``eot_timeout_ms``, or
-                ``eager_eot_threshold`` exceeds ``eot_threshold``.
+                ``eager_eot_threshold`` exceeds a set ``eot_threshold``.
         """
         if self.min_silence_ms >= self.eot_timeout_ms:
             raise ValueError("min_silence_ms must be below eot_timeout_ms")
-        if self.eager_eot_threshold is not None and self.eager_eot_threshold > self.eot_threshold:
+        if (
+            self.eager_eot_threshold is not None
+            and self.eot_threshold is not None
+            and self.eager_eot_threshold > self.eot_threshold
+        ):
             raise ValueError("eager_eot_threshold must not exceed eot_threshold")
         return self
 

@@ -51,7 +51,7 @@ transport_params = {
 
 
 async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
-    turns = SpragTurnDetector(params=SpragTurnParams(eot_threshold=0.6, eot_timeout_ms=3000))
+    turns = SpragTurnDetector(params=SpragTurnParams(eot_timeout_ms=3000))
     stt = SpragSTTService(commit_on_turn_end=True)
     llm = SpragLLMService(
         settings=SpragLLMService.Settings(
