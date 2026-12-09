@@ -240,11 +240,23 @@ async def test_the_detector_proposes_the_turn_boundaries_the_model_reports(turns
     assert handshake.query["model"] == "sprag-eot"
     assert handshake.headers["Authorization"] == "Bearer sk-test"
     assert server.of_type("session.update")[0]["session"] == {
-        "eot_threshold": 0.6,
         "min_silence_ms": 200,
         "eot_timeout_ms": 1500,
     }
     assert server.of_type("session.close")
+
+
+async def test_a_set_eot_threshold_is_sent_to_the_server(turns) -> None:
+    server, url = await turns()
+    detector = SpragTurnDetector(
+        api_key="sk-test", url=url, params=SpragTurnParams(eot_threshold=0.7)
+    )
+    await run_until(detector, _audio(40), _proposed_stop, between=0.01)
+    assert server.of_type("session.update")[0]["session"]["eot_threshold"] == 0.7
+
+
+def test_an_eager_threshold_alone_is_left_for_the_server_to_check() -> None:
+    assert SpragTurnParams(eager_eot_threshold=0.9).eot_threshold is None
 
 
 def _turn_metrics(frames: list[Frame]) -> list[TurnMetricsData]:
