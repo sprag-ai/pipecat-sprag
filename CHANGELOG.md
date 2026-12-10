@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 ### Changed
 
@@ -11,6 +11,8 @@
 - `SpragSTTService` marks a transcript as finalized when it covers everything the caller has said, so a turn analyzer such as `SpragTurnAnalyzer` or Smart Turn ends the turn when that transcript arrives instead of waiting for the STT timeout. Transcripts are not finalized with `turn_detection={"type": "server_vad"}`.
 - `SpragSTTService` no longer commits less than 100 ms of audio, which the server refuses with an error that drops the session. A turn ended by both a VAD and `SpragTurnDetector` under `commit_on_turn_end=True` was committed twice, the second time with almost no audio.
 - `SpragTurnDetector` and `SpragTurnAnalyzer` read caller audio as one stream of bytes, so a chunk that ends in the middle of a sample no longer drops the session at input rates other than 16 kHz.
+- `SpragTTSService` tries a session that fails to open again after 0.5, 1, 2 and 4 s before the sentence fails, set with `connect_retry_delays`. A Sprag gateway that is restarting refuses new sessions with close code 1013 for a few seconds, and the sentence that opened the session used to be lost. A session refused for its key, or one that is not configured within `connect_timeout`, is not retried.
+- `SpragSTTService(turn_detection=None)` sends `{"type": "server_vad"}`. It used to leave turn detection out, which Sprag reads as off, so no turn was ever committed or completed.
 
 ## 0.2.0
 

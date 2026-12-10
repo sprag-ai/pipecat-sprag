@@ -62,7 +62,9 @@ class SpragSTTService(OpenAIRealtimeSTTService):
             base_url: The Sprag streaming transcription WebSocket URL.
             turn_detection: ``False`` (the default) leaves turn detection to the
                 pipeline's VAD. A dict such as ``{"type": "server_vad"}`` enables
-                Sprag's server-side VAD.
+                Sprag's server-side VAD. ``None`` also enables it, with Sprag's default
+                settings: Sprag starts a session with turn detection off, so it is sent
+                as ``{"type": "server_vad"}`` rather than left out.
             commit_on_turn_end: Whether a ``ProposedUserStoppedSpeakingFrame`` commits the
                 audio for transcription. Applies only without server-side VAD.
             settings: Runtime-updatable settings. The model defaults to ``rhythm``.
@@ -75,7 +77,7 @@ class SpragSTTService(OpenAIRealtimeSTTService):
         super().__init__(
             api_key=resolve_api_key(api_key),
             base_url=base_url,
-            turn_detection=turn_detection,
+            turn_detection={"type": "server_vad"} if turn_detection is None else turn_detection,
             settings=default_settings,
             **kwargs,
         )
