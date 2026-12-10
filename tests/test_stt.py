@@ -19,6 +19,7 @@ from pipecat.frames.frames import (
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.worker import PipelineParams
+from pipecat.transcriptions.language import Language
 
 from pipecat_sprag.stt import SpragSTTService
 
@@ -189,6 +190,23 @@ async def test_model_can_be_overridden(
     )
     update = server.events("session.update")[0]["session"]
     assert update["audio"]["input"]["transcription"]["model"] == "rhythm-next"
+
+
+async def test_language_is_sent_when_set(
+    transcription: tuple[_TranscriptionServer, str],
+) -> None:
+    server, url = transcription
+    stt = SpragSTTService(
+        api_key="test-key", base_url=url, settings=SpragSTTService.Settings(language=Language.ES)
+    )
+    await run_until(
+        stt,
+        [],
+        lambda down, up: bool(server.events("session.update")),
+        params=PipelineParams(audio_in_sample_rate=24000),
+    )
+    update = server.events("session.update")[0]["session"]
+    assert update["audio"]["input"]["transcription"] == {"model": "rhythm", "language": "es"}
 
 
 def test_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:

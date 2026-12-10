@@ -65,10 +65,11 @@ class SpragSTTService(OpenAIRealtimeSTTService):
                 Sprag's server-side VAD.
             commit_on_turn_end: Whether a ``ProposedUserStoppedSpeakingFrame`` commits the
                 audio for transcription. Applies only without server-side VAD.
-            settings: Runtime-updatable settings. The model defaults to ``rhythm``.
+            settings: Runtime-updatable settings. The model defaults to ``rhythm``. Set
+                ``language`` to the language the audio is spoken in; when unset, Rhythm
+                detects it.
             **kwargs: Additional arguments passed to OpenAIRealtimeSTTService.
         """
-        # Rhythm takes no language parameter
         default_settings = self.Settings(model="rhythm", language=None)
         if settings is not None:
             default_settings.apply_update(settings)
